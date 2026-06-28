@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Painel financeiro</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.10.3/Recharts.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useMemo, useCallback } = React;
+const {
+  BarChart, Bar, PieChart, Pie, Cell,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
+} = Recharts;
+
+// ---------- Paleta própria: tons terrosos, calmos, sem verde-dinheiro genérico ----------
+const PALETTE = {
+  ink: "#2b2723",
+  sand: "#f6f1e7",
+  sandDark: "#ece4d3",
+  clay: "#b5602f",
+  clayDark: "#8a4520",
+  moss: "#5c6e4a",
+  mossDark: "#3f4d31",
+  rust: "#a13e3e",
+  rustDark: "#7a2c2c",
+  ochre: "#c98a2c",
+  stone: "#8c8475",
+  cream: "#fffdf8",
+  line: "#ddd4c0",
+};
+
+const CATEGORY_COLORS = [
+  PALETTE.clay, PALETTE.moss, PALETTE.ochre, PALETTE.rust,
+  "#5a7d8c", "#7d5a8c", "#8c7d5a", PALETTE.stone,
+];
+
+const DEFAULT_CATEGORIES = {
+  income: ["Salário", "Freelance", "Investimentos", "Outros"],
+  expense: ["Moradia", "Alimentação", "Transporte", "Saúde", "Lazer", "Educação", "Outros"],
+};
+
+const STORAGE_KEY = "financas:transactions";
+const GOALS_KEY = "financas:goals";
+const CATS_KEY = "financas:categories";
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+const fmtBRL = (v) =>
+  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v || 0);
+
+const monthLabel = (ym) => {
+  const [y, m] = ym.split("-");
+  const names = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  return `${names[parseInt(m, 10) - 1]}/${y.slice(2)}`;
+};
+
+const todayISO = () => new Date().toISOString().slice(0, 10);
+const ymOf = (dateStr) => dateStr.slice(0, 7);
+
+// ---------- Armazenamento local (localStorage do navegador) ----------
+function readLocal(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function writeLocal(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function useStorage() {
+  const [ready, setReady] = useState(false);
+  const [transactions, setTransactionsState] = useState([]);
+  const [goals, setGoalsState] = useState([]);
+  const [categories, setCategoriesState] = useState(DEFAULT_CATEGORIES);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    setTransactionsState(readLocal(STORAGE_KEY, []));
+    setGoalsState(readLocal(GOALS_KEY, []));
+    setCategoriesState(readLocal(CATS_KEY, DEFAULT_CATEGORIES));
+    setReady(true);
+  }, []);
+
+  const setTransactions = useCallback((next) => {
+    setTransactionsState(next);
+    if (!writeLocal(STORAGE_KEY, next)) {
+      setError("Não foi possível salvar. Verifique o espaço de armazenamento do navegador.");
+    }
+  }, []);
+
+  const setGoals = useCallback((next) => {
+    setGoalsState(next);
+    if (!writeLocal(GOALS_KEY, next)) {
+      setError("Não foi possível salvar suas metas.");
+    }
+  }, []);
+
+  const setCategories = useCallback((next) => {
+    setCategoriesState(next);
+    writeLocal(CATS_KEY, next);
+  }, []);
+
+  return {
+    ready, error, setError,
+    transactions, setTransactions,
+    goals, setGoals,
+    categories, setCategories,
+  };
+}
+
+// ---------- Ícones simples em SVG inline ----------
+const Icon = ({ name, size = 18 }) => {
+  const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" };
+  switch (name) {
+    case "plus": return <svg {...common}><path d="M12 5v14M5 12h14" /></svg>;
+    case "trash": return <svg {...common}><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6h14Z" /></svg>;
+    case "up": return <svg {...common}><path d="M12 19V5M5 12l7-7 7 7" /></svg>;
+    case "down": return <svg {...common}><path d="M12 5v14M5 12l7 7 7-7" /></svg>;
+    case "wallet": return <svg {...common}><rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 11h2M2 10h20" /></svg>;
+    case "target": return <svg {...common}><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></svg>;
+    case "close": return <svg {...common}><path d="M18 6 6 18M6 6l12 12" /></svg>;
+    case "chart": return <svg {...common}><path d="M3 3v18h18M7 14l3-3 3 2 5-6" /></svg>;
+    case "list": return <svg {...common}><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>;
+    default: return null;
+  }
+};
+
+function MetricCard({ label, value, tone, icon }) {
+  const toneColor = tone === "moss" ? PALETTE.moss : tone === "rust" ? PALETTE.rust : PALETTE.ink;
+  return (
+    <div style={{
+      background: PALETTE.cream, border: `1px solid ${PALETTE.line}`, borderRadius: 14,
+      padding: "16px 18px", flex: 1, minWidth: 150,
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, color: PALETTE.stone }}>
+        <Icon name={icon} size={16} />
+        <span style={{ fontSize: 13 }}>{label}</span>
+      </div>
+      <div style={{ fontSize: 24, fontWeight: 600, color: toneColor, fontVariantNumeric: "tabular-nums" }}>
+        {fmtBRL(value)}
+      </div>
+    </div>
+  );
+}
+
+function TransactionForm({ categories, onAdd, onClose }) {
+  const [type, setType] = useState("expense");
+  const [desc, setDesc] = useState("");
+  const [amount, setAmount] = useState("");
+  const [category, setCategory] = useState(categories.expense[0]);
+  const [date, setDate] = useState(todayISO());
+
+  useEffect(() => {
+    setCategory(type === "expense" ? categories.expense[0] : categories.income[0]);
+  }, [type, categories]);
+
+  const submit = (e) => {
+    e.preventDefault();
+    const val = parseFloat(String(amount).replace(",", "."));
+    if (!desc.trim() || !val || val <= 0) return;
+    onAdd({
+      id: uid(), type, description: desc.trim(),
+      amount: Math.abs(val), category, date,
+    });
+    setDesc(""); setAmount("");
+  };
+
+  const list = type === "expense" ? categories.expense : categories.income;
+
+  return (
+    <form onSubmit={submit} style={{
+      background: PALETTE.cream, border: `1px solid ${PALETTE.line}`, borderRadius: 14,
+      padding: 20, marginBottom: 20,
+    }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: PALETTE.ink }}>Nova transação</h3>
+        <button type="button" onClick={onClose} aria-label="Fechar" style={{
+          background: "none", border: "none", cursor: "pointer", color: PALETTE.stone, padding: 4,
+        }}><Icon name="close" size={18} /></button>
+      </div>
+
+      <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+        {["expense", "income"].map((t) => (
+          <button key={t} type="button" onClick={() => setType(t)} style={{
+            flex: 1, padding: "10px 0", borderRadius: 10, cursor: "pointer",
+            border: `1.5px solid ${type === t ? (t === "expense" ? PALETTE.rust : PALETTE.moss) : PALETTE.line}`,
+            background: type === t ? (t === "expense" ? "#f7e8e3" : "#eaeee1") : "transparent",
+            color: type === t ? (t === "expense" ? PALETTE.rustDark : PALETTE.mossDark) : PALETTE.stone,
+            fontWeight: 600, fontSize: 14,
+          }}>
+            {t === "expense" ? "Despesa" : "Receita"}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10, marginBottom: 10 }}>
+        <div>
+          <label style={labelStyle}>Descrição</label>
+          <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Ex: Supermercado"
+            style={inputStyle} required />
+        </div>
+        <div>
+          <label style={labelStyle}>Valor (R$)</label>
+          <input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0,00" inputMode="decimal"
+            style={inputStyle} required />
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <div>
+          <label style={labelStyle}>Categoria</label>
+          <select value={category} onChange={(e) => setCategory(e.target.value)} style={inputStyle}>
+            {list.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        <div>
+          <label style={labelStyle}>Data</label>
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={inputStyle} />
+        </div>
+      </div>
+
+      <button type="submit" style={{
+        marginTop: 16, width: "100%", padding: "12px 0", borderRadius: 10, border: "none",
+        background: PALETTE.clay, color: "#fff", fontWeight: 600, fontSize: 14, cursor: "pointer",
+        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+      }}>
+        <Icon name="plus" size={16} /> Adicionar
+      </button>
+    </form>
+  );
+}
+
+const labelStyle = { display: "block", fontSize: 12, color: PALETTE.stone, marginBottom: 4 };
+const inputStyle = {
+  width: "100%", boxSizing: "border-box", padding: "9px 10px", borderRadius: 8,
+  border: `1px solid ${PALETTE.line}`, fontSize: 14, background: "#fff", color: PALETTE.ink,
+  fontFamily: "inherit",
+};
+
+function TransactionList({ transactions, onDelete }) {
+  const sorted = [...transactions].sort((a, b) => b.date.localeCompare(a.date));
+  if (sorted.length === 0) {
+    return (
+      <div style={{ textAlign: "center", padding: "40px 20px", color: PALETTE.stone }}>
+        Nenhuma transação ainda. Adicione a primeira acima.
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      {sorted.map((t) => (
+        <div key={t.id} style={{
+          display: "flex", alignItems: "center", justifyContent: "space-between",
+          padding: "12px 4px", borderBottom: `1px solid ${PALETTE.line}`,
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <div style={{
+              width: 34, height: 34, borderRadius: 9, flexShrink: 0,
+              background: t.type === "expense" ? "#f7e8e3" : "#eaeee1",
+              color: t.type === "expense" ? PALETTE.rustDark : PALETTE.mossDark,
+              display: "flex", alignItems: "center", justifyContent: "center",
+            }}>
+              <Icon name={t.type === "expense" ? "down" : "up"} size={16} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 500, color: PALETTE.ink, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {t.description}
+              </div>
+              <div style={{ fontSize: 12, color: PALETTE.stone }}>
+                {t.category} · {new Date(t.date + "T00:00:00").toLocaleDateString("pt-BR")}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+            <span style={{
+              fontWeight: 600, fontSize: 14, fontVariantNumeric: "tabular-nums",
+              color: t.type === "expense" ? PALETTE.rustDark : PALETTE.mossDark,
+            }}>
+              {t.type === "expense" ? "-" : "+"}{fmtBRL(t.amount)}
+            </span>
+            <button onClick={() => onDelete(t.id)} aria-label="Excluir" style={{
+              background: "none", border: "none", cursor: "pointer", color: PALETTE.stone, padding: 4,
+            }}><Icon name="trash" size={15} /></button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function GoalsPanel({ goals, onAdd, onDelete, currentBalance }) {
+  const [name, setName] = useState("");
+  const [target, setTarget] = useState("");
+  const [showForm, setShowForm] = useState(false);
+
+  const submit = (e) => {
+    e.preventDefault();
+    const val = parseFloat(String(target).replace(",", "."));
+    if (!name.trim() || !val || val <= 0) return;
+    onAdd({ id: uid(), name: name.trim(), target: val });
+    setName(""); setTarget(""); setShowForm(false);
+  };
+
+  return (
+    <div style={{ background: PALETTE.cream, border: `1px solid ${PALETTE.line}`, borderRadius: 14, padding: 18 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: PALETTE.ink, display: "flex", alignItems: "center", gap: 8 }}>
+          <Icon name="target" size={17} /> Metas financeiras
+        </h3>
+        <button onClick={() => setShowForm((s) => !s)} style={{
+          background: "none", border: `1px solid ${PALETTE.line}`, borderRadius: 8, padding: "5px 10px",
+          fontSize: 12, color: PALETTE.clayDark, cursor: "pointer", fontWeight: 600,
+        }}>{showForm ? "cancelar" : "+ nova meta"}</button>
+      </div>
+
+      {showForm && (
+        <form onSubmit={submit} style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nome da meta"
+            style={{ ...inputStyle, flex: 2, minWidth: 120 }} />
+          <input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="Valor alvo"
+            inputMode="decimal" style={{ ...inputStyle, flex: 1, minWidth: 100 }} />
+          <button type="submit" style={{
+            border: "none", borderRadius: 8, background: PALETTE.clay, color: "#fff",
+            padding: "0 16px", fontWeight: 600, fontSize: 13, cursor: "pointer",
+          }}>Criar</button>
+        </form>
+      )}
+
+      {goals.length === 0 ? (
+        <div style={{ color: PALETTE.stone, fontSize: 14, padding: "8px 0" }}>
+          Nenhuma meta criada. Defina um objetivo, como "Reserva de emergência" ou "Viagem".
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {goals.map((g) => {
+            const pct = Math.min(100, Math.round((Math.max(0, currentBalance) / g.target) * 100));
+            return (
+              <div key={g.id}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                  <span style={{ fontSize: 14, fontWeight: 500, color: PALETTE.ink }}>{g.name}</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ fontSize: 13, color: PALETTE.stone }}>
+                      {fmtBRL(Math.max(0, currentBalance))} / {fmtBRL(g.target)}
+                    </span>
+                    <button onClick={() => onDelete(g.id)} aria-label="Excluir meta" style={{
+                      background: "none", border: "none", cursor: "pointer", color: PALETTE.stone, padding: 2,
+                    }}><Icon name="trash" size={13} /></button>
+                  </div>
+                </div>
+                <div style={{ height: 8, borderRadius: 5, background: PALETTE.sandDark, overflow: "hidden" }}>
+                  <div style={{
+                    height: "100%", width: `${pct}%`, background: PALETTE.ochre,
+                    borderRadius: 5, transition: "width 0.3s",
+                  }} />
+                </div>
+                <div style={{ fontSize: 12, color: PALETTE.stone, marginTop: 4 }}>{pct}% do objetivo</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function App() {
+  const { ready, error, transactions, setTransactions, goals, setGoals, categories } = useStorage();
+  const [showForm, setShowForm] = useState(false);
+  const [tab, setTab] = useState("dashboard");
+  const [monthFilter, setMonthFilter] = useState("all");
+
+  const addTransaction = (t) => setTransactions([...transactions, t]);
+  const deleteTransaction = (id) => setTransactions(transactions.filter((t) => t.id !== id));
+  const addGoal = (g) => setGoals([...goals, g]);
+  const deleteGoal = (id) => setGoals(goals.filter((g) => g.id !== id));
+
+  const months = useMemo(() => {
+    const set = new Set(transactions.map((t) => ymOf(t.date)));
+    return Array.from(set).sort();
+  }, [transactions]);
+
+  const filtered = useMemo(() => {
+    if (monthFilter === "all") return transactions;
+    return transactions.filter((t) => ymOf(t.date) === monthFilter);
+  }, [transactions, monthFilter]);
+
+  const totals = useMemo(() => {
+    let income = 0, expense = 0;
+    filtered.forEach((t) => (t.type === "income" ? (income += t.amount) : (expense += t.amount)));
+    return { income, expense, balance: income - expense };
+  }, [filtered]);
+
+  const overallBalance = useMemo(() => {
+    let income = 0, expense = 0;
+    transactions.forEach((t) => (t.type === "income" ? (income += t.amount) : (expense += t.amount)));
+    return income - expense;
+  }, [transactions]);
+
+  const monthlySeries = useMemo(() => {
+    const map = {};
+    transactions.forEach((t) => {
+      const ym = ymOf(t.date);
+      if (!map[ym]) map[ym] = { ym, income: 0, expense: 0 };
+      map[ym][t.type] += t.amount;
+    });
+    return Object.values(map).sort((a, b) => a.ym.localeCompare(b.ym)).map((m) => ({
+      label: monthLabel(m.ym), receita: Math.round(m.income), despesa: Math.round(m.expense),
+    }));
+  }, [transactions]);
+
+  const categoryBreakdown = useMemo(() => {
+    const map = {};
+    filtered.filter((t) => t.type === "expense").forEach((t) => {
+      map[t.category] = (map[t.category] || 0) + t.amount;
+    });
+    return Object.entries(map)
+      .map(([name, value]) => ({ name, value: Math.round(value) }))
+      .sort((a, b) => b.value - a.value);
+  }, [filtered]);
+
+  if (!ready) {
+    return (
+      <div style={{ padding: 40, textAlign: "center", color: PALETTE.stone, fontFamily: "system-ui, sans-serif" }}>
+        Carregando seus dados financeiros…
+      </div>
+    );
+  }
+
+  return (
+    <div style={{
+      fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
+      background: PALETTE.sand, color: PALETTE.ink, minHeight: "100vh",
+      padding: "24px 16px", boxSizing: "border-box",
+    }}>
+      <div style={{ maxWidth: 880, margin: "0 auto" }}>
+
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginBottom: 22, flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <div style={{ fontSize: 12, letterSpacing: "0.08em", color: PALETTE.clayDark, fontWeight: 600, textTransform: "uppercase", marginBottom: 2 }}>
+              Suas finanças
+            </div>
+            <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700, color: PALETTE.ink }}>Painel financeiro</h1>
+          </div>
+          <button onClick={() => setShowForm((s) => !s)} style={{
+            background: PALETTE.ink, color: PALETTE.sand, border: "none", borderRadius: 10,
+            padding: "11px 18px", fontWeight: 600, fontSize: 14, cursor: "pointer",
+            display: "flex", alignItems: "center", gap: 6,
+          }}>
+            <Icon name="plus" size={16} /> Nova transação
+          </button>
+        </header>
+
+        {error && (
+          <div style={{ background: "#f7e8e3", border: `1px solid ${PALETTE.rust}`, color: PALETTE.rustDark, padding: "10px 14px", borderRadius: 10, marginBottom: 16, fontSize: 13 }}>
+            {error}
+          </div>
+        )}
+
+        {showForm && <TransactionForm categories={categories} onAdd={(t) => { addTransaction(t); setShowForm(false); }} onClose={() => setShowForm(false)} />}
+
+        <div style={{ display: "flex", gap: 8, marginBottom: 18, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, color: PALETTE.stone }}>Período:</span>
+          <select value={monthFilter} onChange={(e) => setMonthFilter(e.target.value)} style={{
+            ...inputStyle, width: "auto", padding: "7px 10px", fontSize: 13,
+          }}>
+            <option value="all">Todo o período</option>
+            {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+          </select>
+        </div>
+
+        <div style={{ display: "flex", gap: 12, marginBottom: 22, flexWrap: "wrap" }}>
+          <MetricCard label="Receitas" value={totals.income} tone="moss" icon="up" />
+          <MetricCard label="Despesas" value={totals.expense} tone="rust" icon="down" />
+          <MetricCard label="Saldo do período" value={totals.balance} tone={totals.balance >= 0 ? "moss" : "rust"} icon="wallet" />
+        </div>
+
+        <div style={{ display: "flex", gap: 4, marginBottom: 18, borderBottom: `1px solid ${PALETTE.line}` }}>
+          {[
+            { id: "dashboard", label: "Visão geral", icon: "chart" },
+            { id: "transactions", label: "Transações", icon: "list" },
+            { id: "goals", label: "Metas", icon: "target" },
+          ].map((t) => (
+            <button key={t.id} onClick={() => setTab(t.id)} style={{
+              background: "none", border: "none", cursor: "pointer",
+              padding: "10px 14px", fontSize: 14, fontWeight: 600,
+              color: tab === t.id ? PALETTE.clayDark : PALETTE.stone,
+              borderBottom: tab === t.id ? `2px solid ${PALETTE.clay}` : "2px solid transparent",
+              display: "flex", alignItems: "center", gap: 6, marginBottom: -1,
+            }}>
+              <Icon name={t.icon} size={15} /> {t.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "dashboard" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            <div style={{ background: PALETTE.cream, border: `1px solid ${PALETTE.line}`, borderRadius: 14, padding: 18 }}>
+              <h3 style={{ margin: "0 0 14px", fontSize: 15, fontWeight: 600, color: PALETTE.ink }}>Receitas x despesas por mês</h3>
+              {monthlySeries.length === 0 ? (
+                <div style={{ color: PALETTE.stone, fontSize: 14, padding: "20px 0", textAlign: "center" }}>
+                  Adicione transações para ver a evolução mensal.
+                </div>
+              ) : (
+                <div style={{ width: "100%", height: 260 }}>
+                  <ResponsiveContainer>
+                    <BarChart data={monthlySeries} margin={{ top: 0, right: 0, left: -10, bottom: 0 }}>
+                      <CartesianGrid stroke={PALETTE.line} vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 12, fill: PALETTE.stone }} axisLine={{ stroke: PALETTE.line }} tickLine={false} />
+                      <YAxis tick={{ fontSize: 11, fill: PALETTE.stone }} axisLine={false} tickLine={false}
+                        tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
+                      <Tooltip formatter={(v) => fmtBRL(v)} contentStyle={{ borderRadius: 8, border: `1px solid ${PALETTE.line}`, fontSize: 13 }} />
+                      <Legend wrapperStyle={{ fontSize: 12 }} />
+                      <Bar dataKey="receita" name="Receita" fill={PALETTE.moss} radius={[4, 4, 0, 0]} maxBarSize={26} />
+                      <Bar dataKey="despesa" name="Despesa" fill={PALETTE.rust} radius={[4, 4, 0, 0]} maxBarSize={26} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+
+            <div style={{ background: PALETTE.cream, border: `1px solid ${PALETTE.line}`, borderRadius: 14, padding: 18 }}>
+              <h3 style={{ margin: "0 0 14px", fontSize: 15, fontWeight: 600, color: PALETTE.ink }}>Despesas por categoria</h3>
+              {categoryBreakdown.length === 0 ? (
+                <div style={{ color: PALETTE.stone, fontSize: 14, padding: "20px 0", textAlign: "center" }}>
+                  Nenhuma despesa no período selecionado.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 20 }}>
+                  <div style={{ width: 200, height: 200, flexShrink: 0 }}>
+                    <ResponsiveContainer>
+                      <PieChart>
+                        <Pie data={categoryBreakdown} dataKey="value" nameKey="name" innerRadius={50} outerRadius={90} paddingAngle={2}>
+                          {categoryBreakdown.map((_, i) => (
+                            <Cell key={i} fill={CATEGORY_COLORS[i % CATEGORY_COLORS.length]} stroke={PALETTE.cream} strokeWidth={2} />
+                          ))}
+                        </Pie>
+                        <Tooltip formatter={(v) => fmtBRL(v)} contentStyle={{ borderRadius: 8, border: `1px solid ${PALETTE.line}`, fontSize: 13 }} />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 180, display: "flex", flexDirection: "column", gap: 8 }}>
+                    {categoryBreakdown.map((c, i) => (
+                      <div key={c.name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13 }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span style={{ width: 10, height: 10, borderRadius: 3, background: CATEGORY_COLORS[i % CATEGORY_COLORS.length] }} />
+                          {c.name}
+                        </span>
+                        <span style={{ fontWeight: 600, color: PALETTE.ink }}>{fmtBRL(c.value)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === "transactions" && (
+          <div style={{ background: PALETTE.cream, border: `1px solid ${PALETTE.line}`, borderRadius: 14, padding: 18 }}>
+            <TransactionList transactions={filtered} onDelete={deleteTransaction} />
+          </div>
+        )}
+
+        {tab === "goals" && (
+          <GoalsPanel goals={goals} onAdd={addGoal} onDelete={deleteGoal} currentBalance={overallBalance} />
+        )}
+
+        <footer style={{ textAlign: "center", marginTop: 30, fontSize: 12, color: PALETTE.stone }}>
+          Seus dados ficam salvos automaticamente neste navegador, mesmo se você fechar a aba.
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App />);
+</script>
+</body>
+</html>
